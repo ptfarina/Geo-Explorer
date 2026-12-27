@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Geo Explorer — Opencode Go",
+  "version": "1.0.0",
+  "description": "Geolocalização forense por imagem e texto com qualquer modelo do Opencode Go e mapa interativo.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "geo-explorer@ptfarina.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://opencode.ai/*",
+    "https://maps.google.com/*",
+    "https://www.google.com/*"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "action": {
+    "default_title": "Abrir Geo Explorer",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png"
+    }
+  },
+  "sidebar_action": {
+    "default_panel": "sidebar.html",
+    "default_title": "Geo Explorer",
+    "default_icon": "icons/icon-48.png",
+    "open_at_install": false
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}

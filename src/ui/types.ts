@@ -1,3 +1,5 @@
+import type { MapConfig } from '../shared/directives';
+
 export interface GroundingChunk {
   uri: string;
   title: string;
@@ -9,15 +11,9 @@ export interface ChatMessage {
   role: 'user' | 'model';
   content: string;
   image?: string;
-  groundingChunks?: GroundingChunk[];
+  status?: string;
   mapSuggestions?: string[];
+  notice?: string;
 }
 
-export type MapConfig = {
-  type: 'search';
-  query: string;
-} | {
-  type: 'directions';
-  origin: string;
-  destination: string;
-};
+export type { MapConfig };

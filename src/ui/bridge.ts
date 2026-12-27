@@ -1,0 +1,94 @@
+import type { CatalogModel } from '../api/models';
+import type { Settings } from '../api/types';
+
+declare const browser: any;
+
+export interface BridgeErrorData {
+  status?: number;
+  message?: string;
+}
+
+export class BridgeError extends Error {
+  constructor(public readonly data: BridgeErrorData) {
+    super(data.message || 'Erro na extensão');
+    this.name = 'BridgeError';
+  }
+}
+
+function check<T>(response: any): T {
+  if (!response) throw new BridgeError({ message: 'Sem resposta do background' });
+  if (response.ok === false) {
+    const e = response.error;
+    throw new BridgeError(typeof e === 'string' ? { message: e } : (e ?? {}));
+  }
+  return response as T;
+}
+
+export const bridge = {
+  getSettings: () => send<{ settings: Settings }>({ type: 'GET_SETTINGS' }),
+  saveSettings: (settings: Partial<Settings>) =>
+    send<{ settings: Settings }>({ type: 'SAVE_SETTINGS', settings }),
+  newSession: () => send<{ settings: Settings }>({ type: 'NEW_SESSION' }),
+  getModels: (refresh = false) =>
+    send<{ models: CatalogModel[]; settings: Settings }>({ type: 'GET_MODELS', refresh }),
+  testConnection: (settings?: Partial<Settings>, modelId?: string) =>
+    send<{ ok: true; text: string; model: string; protocol: string }>({
+      type: 'TEST_CONNECTION',
+      settings,
+      modelId,
+    }),
+  openOptions: () => browser.runtime.openOptionsPage(),
+};
+
+function send<T>(message: unknown): Promise<T> {
+  return browser.runtime.sendMessage(message).then(check<T>);
+}
+
+export interface ChatPort {
+  send(payload: {
+    system: string;
+    messages: { role: 'user' | 'assistant'; text: string; image?: { mimeType: string; data: string } }[];
+    modelId?: string;
+  }): void;
+  onDelta: (cb: (delta: string) => void) => void;
+  onStatus: (cb: (status: string) => void) => void;
+  onDone: (cb: (meta: { model: string; protocol: string }) => void) => void;
+  onError: (cb: (error: BridgeError) => void) => void;
+  disconnect: () => void;
+}
+
+export function connectChat(): ChatPort {
+  const port = browser.runtime.connect({ name: 'geo-chat' });
+  const handlers = {
+    delta: (_: string) => {},
+    status: (_: string) => {},
+    done: (_: { model: string; protocol: string }) => {},
+    error: (_: BridgeError) => {},
+  };
+
+  port.onMessage.addListener((msg: any) => {
+    switch (msg?.type) {
+      case 'DELTA':
+        handlers.delta(msg.delta);
+        break;
+      case 'STATUS':
+        handlers.status(msg.status);
+        break;
+      case 'DONE':
+        handlers.done({ model: msg.model, protocol: msg.protocol });
+        break;
+      case 'ERROR':
+        handlers.error(new BridgeError(msg.error ?? {}));
+        break;
+    }
+  });
+
+  return {
+    send: (payload) => port.postMessage({ type: 'CHAT', ...payload }),
+    onDelta: (cb) => { handlers.delta = cb; },
+    onStatus: (cb) => { handlers.status = cb; },
+    onDone: (cb) => { handlers.done = cb; },
+    onError: (cb) => { handlers.error = cb; },
+    disconnect: () => port.disconnect(),
+  };
+}
