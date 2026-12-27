@@ -1,5 +1,14 @@
 import type { CatalogModel } from '../api/models';
 import type { Settings } from '../api/types';
+import type { MapContext } from '../shared/mapContext';
+
+export interface MapCapture {
+  dataUrl: string;
+  mimeType: 'image/png';
+  width: number;
+  height: number;
+  context: MapContext;
+}
 
 declare const browser: any;
 
@@ -38,6 +47,17 @@ export const bridge = {
       modelId,
     }),
   openOptions: () => browser.runtime.openOptionsPage(),
+  getMapContext: () => send<{ context: MapContext }>({ type: 'GET_MAP_CONTEXT' }),
+  ensureCapturePermission: () =>
+    browser.permissions.request({ origins: ['<all_urls>'] }).catch(() => false),
+  captureMap: () => send<{ capture: MapCapture }>({ type: 'CAPTURE_MAP' }),
+  onMapContextChanged: (cb: (context: MapContext) => void) => {
+    const listener = (msg: any) => {
+      if (msg?.type === 'MAP_CONTEXT_CHANGED' && msg.context) cb(msg.context);
+    };
+    browser.runtime.onMessage.addListener(listener);
+    return () => browser.runtime.onMessage.removeListener(listener);
+  },
 };
 
 function send<T>(message: unknown): Promise<T> {

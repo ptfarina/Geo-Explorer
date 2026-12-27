@@ -14,6 +14,7 @@ O projeto original é um app React (export do AI Studio) preso ao `gemini-2.5-fl
 | Chave `GEMINI_API_KEY` via `process.env` | Chave `oc_sk_...` guardada no `browser.storage.local`, configurável na página de opções |
 | Sessão gerenciada pelo SDK | `x-opencode-session` estável gerado no background, renovado em "Nova conversa" |
 | Streaming de um único formato | Streaming unificado para 4 protocolos do catálogo Go |
+| Upload de arquivo local | Botão **Enviar imagem** captura a vista atual da aba do Google Maps em tempo real, com coordenadas/zoom/URL e recorte do painel do mapa |
 
 ### Protocolos suportados automaticamente
 
@@ -25,6 +26,12 @@ O catálogo `/v1/models` declara o protocolo de cada modelo; o background escolh
 - `generate-content` → `POST {api}/models/{id}:generateContent` (Google, `inlineData` + `systemInstruction`)
 
 Modelos de embedding e `systemone`/decisão são filtrados automaticamente. Modelos sem suporte a imagem continuam funcionando por texto (anexo ignorado com aviso); modelos com visão recebem a imagem convertida para um MIME aceito e limitada a 2048 px.
+
+### Captura do Google Maps em tempo real
+
+- `src/content/map-watcher.ts` é injetado apenas em `https://www.google.com/maps/*` e `https://maps.google.com/*`. Ele localiza o maior painel visível do mapa, extrai coordenadas/zoom/lugar da URL (`@lat,lon,zoom`, `/place/`, `!3d...!4d...`, `?q=`) e notifica o background a cada mudança de URL/título, mantendo o indicador **● Google Maps ao vivo** atualizado na barra lateral.
+- O botão **Enviar imagem · Google Maps ao vivo** solicita a permissão de captura (`<all_urls>` / `activeTab`) no clique e chama `CAPTURE_MAP` no background. O background usa `browser.tabs.captureTab(tabId, { rect })` (Firefox) com fallback para `captureVisibleTab`, recorta para o painel do mapa, limita a 2048 px e devolve PNG + contexto. **Só captura abas cuja URL é do Google Maps** (`isGoogleMapsUrl`); nenhuma outra aba é capturada.
+- A captura é anexada à mensagem como imagem e o contexto (`Vista`, `URL`, coordenadas) é incluído no texto do prompt; modelos sem visão recebem o contexto textual com aviso de que o anexo foi ignorado.
 
 ## Compatibilidade
 
@@ -74,13 +81,15 @@ Na barra lateral, o seletor no topo troca de modelo sem abrir as opções. `↻`
 
 ## Privacidade e rede
 
-A chave, o histórico de configurações e o cache do catálogo ficam em `browser.storage.local`. As mensagens, imagens e a chave são enviadas diretamente ao endpoint configurado (`opencode.ai` por padrão) a partir do background da extensão, que tem `host_permissions` para `https://opencode.ai/*` e `https://maps.google.com/*`. Nenhum dado é enviado a servidores de terceiros além do endpoint escolhido pelo operador.
+A chave, o histórico de configurações e o cache do catálogo ficam em `browser.storage.local`. As mensagens, imagens e a chave são enviadas diretamente ao endpoint configurado (`opencode.ai` por padrão) a partir do background da extensão. O manifesto pede `activeTab`, `tabs` e `<all_urls>` porque o Firefox 162 exige `<all_urls>` ou grant de `activeTab` para a API de captura de aba; o código restringe a captura e o content script a URLs do Google Maps. Nenhum dado é enviado a servidores de terceiros além do endpoint escolhido pelo operador.
 
 ## Estrutura
 
 ```
-public/manifest.json        manifesto MV3 (sidebar_action, background.scripts, Gecko ID)
-src/background.ts           event page: storage, catálogo, sessão, ponte de streaming
+public/manifest.json        manifesto MV3 (sidebar_action, background.scripts, content_scripts, Gecko ID)
+src/background.ts           event page: storage, catálogo, sessão, captura do mapa, ponte de streaming
+src/content/map-watcher.ts  content script do Google Maps: rect, coordenadas, zoom, atualizações ao vivo
+src/shared/mapContext.ts    parsing de URLs do Google Maps e formatação do contexto
 src/api/models.ts           /v1/models → modelos de conversa, protocolo e suporte a visão
 src/api/opencode.ts         adaptadores dos 4 protocolos + leitura SSE
 src/api/sse.ts              parser SSE
@@ -92,9 +101,10 @@ src/ui/Options.tsx          página de configuração e teste de conexão
 
 ## Verificação realizada
 
-- `npm test`: 12/12 testes (catálogo, adaptação dos 4 protocolos, SSE, erros HTTP, parser de diretivas).
+- `npm test`: 15/15 testes (catálogo, adaptação dos 4 protocolos, SSE, erros HTTP, parser de diretivas e parser de URLs do Google Maps).
 - `npm run lint`: 0 erros no `web-ext lint` (3 avisos de `innerHTML` interno do React e Android min-version).
 - Firefox **162.0.2** headless via WebDriver BiDi: extensão carregada como add-on temporário, `options.html` e `sidebar.html` renderizados sem erros de console, `GET_MODELS` no background retornou **34 modelos de conversa** ao vivo de `opencode.ai/inference/go/v1/models` com protocolo e flag de visão corretos, sessão `ses_...` criada.
+- Captura ao vivo verificada em aba real do Google Maps (`@-23.5505,-46.6333,15z`): content script extraiu `rect` 1366×682, coordenadas e zoom; `CAPTURE_MAP` devolveu PNG 1366×682 (~1,19 MB) e o clique em **Enviar imagem** renderizou a pré-visualização e o indicador **● Google Maps ao vivo**, sem erros de console.
 - Chamada autenticada a um modelo não foi executada nesta bancada (sem chave `oc_sk_...` disponível); use **Testar conexão** na página de opções com sua chave para validar o envio.
 
 Licença: MIT (mantida do repositório original).

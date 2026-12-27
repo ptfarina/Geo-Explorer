@@ -5,9 +5,10 @@
   "description": "Fork do Geo Explorer como extensão Firefox (MV3) com qualquer modelo do Opencode Go",
   "type": "module",
   "scripts": {
-    "build": "npm run build:ui && npm run build:background && node scripts/copy-static.mjs",
+    "build": "npm run build:ui && npm run build:background && npm run build:content && node scripts/copy-static.mjs",
     "build:ui": "vite build",
     "build:background": "vite build --config vite.background.config.ts",
+    "build:content": "vite build --config vite.content.config.ts",
     "package": "npm run build && cd dist && rm -f ../geo-explorer-firefox.xpi && zip -qr ../geo-explorer-firefox.xpi .",
     "lint": "web-ext lint --source-dir dist",
     "test": "tsx --test src/**/*.test.ts",

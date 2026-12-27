@@ -2,14 +2,14 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { CatalogModel } from '../api/models';
 import type { ChatTurn, Settings } from '../api/types';
 import { parseDirectives, type MapConfig } from '../shared/directives';
-import { bridge, BridgeError, connectChat } from './bridge';
+import { formatMapContextSummary, type MapContext } from '../shared/mapContext';
+import { bridge, BridgeError, connectChat, type MapCapture } from './bridge';
 import ChatInput from './components/ChatInput';
 import ChatMessage from './components/ChatMessage';
 import MapDisplay from './components/MapDisplay';
 import { MapIcon, SettingsIcon, TrashIcon } from './components/Icons';
 import { IMAGE_SYSTEM_INSTRUCTION, TEXT_SYSTEM_INSTRUCTION } from './prompts';
-import { ChatMessage as ChatMessageType } from './types';
-import { prepareImage } from './utils';
+import { Attachment, ChatMessage as ChatMessageType } from './types';
 
 const welcomeMessage: ChatMessageType = {
   id: 'init',
@@ -25,9 +25,15 @@ const App: React.FC = () => {
   const [chatHistory, setChatHistory] = useState<ChatMessageType[]>([welcomeMessage]);
   const [mapConfig, setMapConfig] = useState<MapConfig | null>(null);
   const [showMap, setShowMap] = useState(() => window.innerWidth >= 760);
+  const [mapContext, setMapContext] = useState<MapContext | null>(null);
+  const [mapCapture, setMapCapture] = useState<MapCapture | null>(null);
+  const [capturingMap, setCapturingMap] = useState(false);
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
   const selectedModel = models.find((m) => m.id === settings?.model);
+  const acceptedMimeTypes = selectedModel
+    ? (selectedModel.modalities?.input ?? []).filter((m) => m.startsWith('image/'))
+    : undefined;
 
   useEffect(() => {
     if (chatContainerRef.current) {
@@ -55,7 +61,14 @@ const App: React.FC = () => {
         setModelError(e instanceof Error ? e.message : String(e));
       }
       await reloadModels();
+      try {
+        const live = await bridge.getMapContext();
+        setMapContext(live.context);
+      } catch {
+        // aba ativa não é Google Maps
+      }
     })();
+    return bridge.onMapContextChanged((ctx) => setMapContext(ctx));
   }, [reloadModels]);
 
   const handleModelChange = async (modelId: string) => {
@@ -68,8 +81,29 @@ const App: React.FC = () => {
     }
   };
 
-  const handleSendMessage = useCallback(async (description: string, imageFile: File | null) => {
-    if (isLoading || (!description.trim() && !imageFile)) return;
+  const handleCaptureMap = useCallback(async () => {
+    // Chamado diretamente no clique do botão: garante o grant de <all_urls>/activeTab
+    // exigido pelo Firefox para capturar a aba do Google Maps.
+    await bridge.ensureCapturePermission();
+    setCapturingMap(true);
+    try {
+      const res = await bridge.captureMap();
+      setMapCapture(res.capture);
+      setMapContext(res.capture.context);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setChatHistory((prev) => [...prev, {
+        id: `maperr-${Date.now()}`,
+        role: 'model',
+        content: `Não foi possível capturar o mapa: ${message}`,
+      }]);
+    } finally {
+      setCapturingMap(false);
+    }
+  }, []);
+
+  const handleSendMessage = useCallback(async (description: string, attachment: Attachment | null) => {
+    if (isLoading || (!description.trim() && !attachment)) return;
     if (!settings?.apiKey) {
       setChatHistory((prev) => [...prev, {
         id: `err-${Date.now()}`,
@@ -82,42 +116,53 @@ const App: React.FC = () => {
     setIsLoading(true);
     const timestamp = Date.now().toString();
     let userPromptText = description.trim();
-    const startNewConversation = !!imageFile;
+    const startNewConversation = attachment?.source === 'map' || !!attachment;
 
-    if (imageFile && !userPromptText) {
-      userPromptText = 'Onde é este lugar? Descreva a localização mostrada na imagem.';
+    if (attachment && !userPromptText) {
+      userPromptText = attachment.source === 'map'
+        ? 'Analise esta vista atual do Google Maps e identifique o local mostrado, citando as pistas visíveis.'
+        : 'Onde é este lugar? Descreva a localização mostrada na imagem.';
+    }
+
+    if (attachment?.source === 'map' && attachment.context) {
+      const summary = formatMapContextSummary(attachment.context);
+      const contextLine = [
+        '[Contexto ao vivo da aba do Google Maps]',
+        summary ? `Vista: ${summary}` : '',
+        `URL: ${attachment.context.url}`,
+      ].filter(Boolean).join('\n');
+      userPromptText = `${userPromptText}\n\n${contextLine}`;
     }
 
     let image: { mimeType: string; data: string } | undefined;
-    let preview: string | undefined;
     let notice: string | undefined;
 
-    if (imageFile) {
-      try {
-        const accepted = selectedModel
-          ? (selectedModel.modalities?.input ?? []).filter((m) => m.startsWith('image/'))
-          : undefined;
-        if (selectedModel && !selectedModel.vision) {
-          notice = `O modelo ${selectedModel.name || selectedModel.id} não aceita imagens; a análise segue apenas o texto. Selecione um modelo com 👁 para geolocalização por foto.`;
-        } else {
-          const prepared = await prepareImage(imageFile, accepted);
-          image = { mimeType: prepared.mimeType, data: prepared.data };
-          preview = prepared.preview;
-        }
-      } catch (e) {
-        setIsLoading(false);
-        setChatHistory((prev) => [...prev, {
-          id: `imgerr-${timestamp}`,
-          role: 'model',
-          content: `Falha ao processar a imagem: ${e instanceof Error ? e.message : String(e)}`,
-        }]);
-        return;
+    if (attachment) {
+      if (selectedModel && !selectedModel.vision) {
+        notice = `O modelo ${selectedModel.name || selectedModel.id} não aceita imagens; a análise segue apenas o texto e o contexto do mapa. Selecione um modelo com 👁 para analisar a captura.`;
+      } else if (acceptedMimeTypes && acceptedMimeTypes.length > 0 && !acceptedMimeTypes.includes(attachment.mimeType)) {
+        // conversão de PNG para JPEG quando o modelo só aceita JPEG
+        const canvas = document.createElement('canvas');
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Falha ao converter a captura'));
+          el.src = attachment.preview;
+        });
+        canvas.width = img.width;
+        canvas.height = img.height;
+        canvas.getContext('2d')!.drawImage(img, 0, 0);
+        const jpeg = canvas.toDataURL('image/jpeg', 0.88);
+        image = { mimeType: 'image/jpeg', data: jpeg.split(',')[1] };
+        attachment.preview = jpeg;
+      } else {
+        image = { mimeType: attachment.mimeType, data: attachment.data };
       }
     }
 
     const baseHistory = startNewConversation ? [] : chatHistory;
     const turns: ChatTurn[] = baseHistory
-      .filter((m) => m.id !== 'init' && m.content !== '...' && !m.id.startsWith('err-') && !m.id.startsWith('imgerr-'))
+      .filter((m) => m.id !== 'init' && m.content !== '...' && !m.id.startsWith('err-') && !m.id.startsWith('imgerr-') && !m.id.startsWith('maperr-'))
       .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.content }));
     turns.push({ role: 'user', text: userPromptText, image });
 
@@ -125,7 +170,7 @@ const App: React.FC = () => {
     const modelMessageId = `m-${timestamp}`;
     setChatHistory([
       ...(startNewConversation ? [welcomeMessage] : baseHistory),
-      { id: userMessageId, role: 'user', content: userPromptText, image: preview, notice },
+      { id: userMessageId, role: 'user', content: userPromptText, image: attachment?.preview, notice },
       { id: modelMessageId, role: 'model', content: '...', status: 'Conectando ao Opencode Go...' },
     ]);
 
@@ -182,7 +227,7 @@ const App: React.FC = () => {
       messages: turns,
       modelId: settings.model,
     });
-  }, [isLoading, settings, selectedModel, chatHistory]);
+  }, [isLoading, settings, selectedModel, acceptedMimeTypes, chatHistory]);
 
   const handleClearChat = async () => {
     try {
@@ -262,6 +307,11 @@ const App: React.FC = () => {
               ↻
             </button>
           </div>
+          {mapContext && (
+            <div className="text-[11px] text-cyan-200 bg-cyan-950/40 border border-cyan-700/40 rounded-md px-2 py-1 truncate" title={mapContext.url}>
+              <span className="font-semibold">● Google Maps ao vivo:</span> {formatMapContextSummary(mapContext) || 'vista ativa'}
+            </div>
+          )}
           {(!settings?.apiKey || modelError) && (
             <div className="text-xs text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded-md px-2 py-1.5">
               {!settings?.apiKey ? (
@@ -283,6 +333,11 @@ const App: React.FC = () => {
           onSendMessage={handleSendMessage}
           isLoading={isLoading}
           visionSupported={selectedModel ? selectedModel.vision : true}
+          acceptedMimeTypes={acceptedMimeTypes}
+          mapCapture={mapCapture}
+          capturingMap={capturingMap}
+          onCaptureMap={handleCaptureMap}
+          onClearMapCapture={() => setMapCapture(null)}
         />
       </div>
 

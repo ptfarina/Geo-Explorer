@@ -1,4 +1,5 @@
 import type { MapConfig } from '../shared/directives';
+import type { MapContext } from '../shared/mapContext';
 
 export interface GroundingChunk {
   uri: string;
@@ -16,4 +17,12 @@ export interface ChatMessage {
   notice?: string;
 }
 
-export type { MapConfig };
+export interface Attachment {
+  mimeType: string;
+  data: string;
+  preview: string;
+  source: 'file' | 'map';
+  context?: MapContext;
+}
+
+export type { MapConfig, MapContext };

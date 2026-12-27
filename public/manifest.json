@@ -13,9 +13,12 @@
     }
   },
   "permissions": [
-    "storage"
+    "storage",
+    "activeTab",
+    "tabs"
   ],
   "host_permissions": [
+    "<all_urls>",
     "https://opencode.ai/*",
     "https://maps.google.com/*",
     "https://www.google.com/*"
@@ -23,6 +26,16 @@
   "background": {
     "scripts": ["background.js"]
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.google.com/maps/*",
+        "https://maps.google.com/*"
+      ],
+      "js": ["content/map-watcher.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
     "default_title": "Abrir Geo Explorer",
     "default_icon": {

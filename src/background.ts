@@ -1,6 +1,7 @@
 import { DEFAULT_BASE_URL, fetchModelCatalog, normalizeBaseUrl, resolveProtocol, resolveProtocolBaseUrl, toChatModels, type CatalogModel } from './api/models';
 import { sendChat } from './api/opencode';
 import { ApiError, type ChatTurn, type GoModel, type Settings } from './api/types';
+import { isGoogleMapsUrl, parseMapUrl, type MapContext } from './shared/mapContext';
 
 declare const browser: any;
 
@@ -109,6 +110,98 @@ function serializeError(error: unknown): { status: number; message: string } {
   return { status: 500, message: String(error) };
 }
 
+const MAX_CAPTURE_DIMENSION = 2048;
+
+function loadImage(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Não foi possível decodificar a captura da tela'));
+    img.src = dataUrl;
+  });
+}
+
+/** Recorta a captura da aba para o painel do mapa e limita a resolução enviada ao modelo. */
+async function cropMapCapture(
+  dataUrl: string,
+  context: MapContext,
+  alreadyCropped = false,
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await loadImage(dataUrl);
+  const scale = !alreadyCropped && context.viewport?.width
+    ? img.width / context.viewport.width
+    : 1;
+  const sx = alreadyCropped ? 0 : Math.max(0, Math.round((context.rect?.x ?? 0) * scale));
+  const sy = alreadyCropped ? 0 : Math.max(0, Math.round((context.rect?.y ?? 0) * scale));
+  const sw = alreadyCropped ? img.width : Math.min(
+    Math.round((context.rect?.width ?? img.width / scale) * scale),
+    img.width - sx,
+  );
+  const sh = alreadyCropped ? img.height : Math.min(
+    Math.round((context.rect?.height ?? img.height / scale) * scale),
+    img.height - sy,
+  );
+  const downscale = Math.min(1, MAX_CAPTURE_DIMENSION / Math.max(sw, sh));
+  const width = Math.max(1, Math.round(sw * downscale));
+  const height = Math.max(1, Math.round(sh * downscale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas indisponível no background para recortar a captura');
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, width, height);
+  return { dataUrl: canvas.toDataURL('image/png'), width, height };
+}
+
+async function activeMapContext(): Promise<{ tab: any; context: MapContext }> {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !isGoogleMapsUrl(tab.url)) {
+    throw new ApiError(
+      400,
+      'Nenhuma aba do Google Maps ativa. Abra o Google Maps e posicione a vista antes de enviar a imagem.',
+    );
+  }
+  let context: MapContext = {
+    url: tab.url,
+    title: tab.title || '',
+    ...parseMapUrl(tab.url),
+  };
+  try {
+    const response = await browser.tabs.sendMessage(tab.id, { type: 'GET_MAP_CONTEXT' });
+    if (response?.ok && response.context) context = response.context;
+  } catch {
+    // content script ainda não injetado: usa os dados da URL
+  }
+  return { tab, context };
+}
+
+async function captureActiveMap(): Promise<{
+  dataUrl: string;
+  mimeType: 'image/png';
+  width: number;
+  height: number;
+  context: MapContext;
+}> {
+  const { tab, context } = await activeMapContext();
+  // tabs.captureTab (Firefox) captura a aba pelo id e aceita rect em CSS px,
+  // sem depender do grant transitório do activeTab exigido por captureVisibleTab.
+  let full: string;
+  let alreadyCropped = false;
+  if (typeof browser.tabs.captureTab === 'function') {
+    const options: Record<string, unknown> = { format: 'png' };
+    if (context.rect && context.rect.width > 0 && context.rect.height > 0) {
+      options.rect = context.rect;
+      alreadyCropped = true;
+    }
+    full = await browser.tabs.captureTab(tab.id, options);
+  } else {
+    full = await browser.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  }
+  const cropped = await cropMapCapture(full, context, alreadyCropped);
+  return { ...cropped, mimeType: 'image/png', context };
+}
+
 browser.runtime.onInstalled.addListener(async () => {
   const settings = await getSettings();
   await saveSettings({});
@@ -128,10 +221,26 @@ browser.action.onClicked.addListener(async () => {
 });
 
 browser.runtime.onMessage.addListener((msg: any) => {
-  if (!msg || typeof msg.type !== 'string') return undefined;
+  if (!msg || typeof msg.type !== 'string' || msg.type === 'MAP_CONTEXT_CHANGED') return undefined;
 
   const handle = async () => {
     switch (msg.type) {
+      case 'MAP_PAGE_UPDATE': {
+        // content script do Google Maps → retransmite para a barra lateral e opções
+        await browser.runtime.sendMessage({
+          type: 'MAP_CONTEXT_CHANGED',
+          context: msg.context,
+        }).catch(() => {});
+        return { ok: true };
+      }
+      case 'GET_MAP_CONTEXT': {
+        const { context } = await activeMapContext();
+        return { ok: true, context };
+      }
+      case 'CAPTURE_MAP': {
+        const capture = await captureActiveMap();
+        return { ok: true, capture };
+      }
       case 'GET_SETTINGS':
         return { ok: true, settings: await getSettings() };
       case 'SAVE_SETTINGS':
