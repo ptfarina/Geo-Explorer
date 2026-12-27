@@ -7,7 +7,7 @@ import { bridge, BridgeError, connectChat, type MapCapture } from './bridge';
 import ChatInput from './components/ChatInput';
 import ChatMessage from './components/ChatMessage';
 import MapDisplay from './components/MapDisplay';
-import { MapIcon, SettingsIcon, TrashIcon } from './components/Icons';
+import { MapIcon, SettingsIcon, TrashIcon, SearchIcon } from './components/Icons';
 import { IMAGE_SYSTEM_INSTRUCTION, TEXT_SYSTEM_INSTRUCTION } from './prompts';
 import { Attachment, ChatMessage as ChatMessageType } from './types';
 
@@ -70,6 +70,17 @@ const App: React.FC = () => {
     })();
     return bridge.onMapContextChanged((ctx) => setMapContext(ctx));
   }, [reloadModels]);
+
+  const handleToggleWebSearch = async () => {
+    const next = settings?.webSearch === false;
+    setSettings((prev) => (prev ? { ...prev, webSearch: next } : prev));
+    try {
+      const res = await bridge.saveSettings({ webSearch: next });
+      setSettings(res.settings);
+    } catch (e) {
+      setModelError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const handleModelChange = async (modelId: string) => {
     setSettings((prev) => (prev ? { ...prev, model: modelId } : prev));
@@ -178,6 +189,13 @@ const App: React.FC = () => {
     let accumulated = '';
     const port = connectChat();
 
+    port.onClear(() => {
+      accumulated = '';
+      setChatHistory((prev) => prev.map((msg) =>
+        msg.id === modelMessageId ? { ...msg, content: '...', status: 'Pesquisando na web...' } : msg,
+      ));
+    });
+
     port.onStatus((status) => {
       setChatHistory((prev) => prev.map((msg) =>
         msg.id === modelMessageId && msg.content === '...' ? { ...msg, status } : msg,
@@ -191,7 +209,7 @@ const App: React.FC = () => {
       ));
     });
 
-    port.onDone(() => {
+    port.onDone((meta) => {
       const parsed = parseDirectives(accumulated);
       if (parsed.mapConfig) {
         setMapConfig(parsed.mapConfig);
@@ -200,11 +218,29 @@ const App: React.FC = () => {
         setMapConfig({ type: 'search', query: '__NO_RESULT__' });
         setShowMap(true);
       }
-      setChatHistory((prev) => prev.map((msg) =>
-        msg.id === modelMessageId
-          ? { ...msg, content: parsed.displayText || '(sem resposta)', mapSuggestions: parsed.suggestions }
-          : msg,
-      ));
+      setChatHistory((prev) => {
+        const withModel = prev.map((msg) =>
+          msg.id === modelMessageId
+            ? {
+                ...msg,
+                content: parsed.displayText || '(sem resposta)',
+                mapSuggestions: parsed.suggestions,
+                annotations: parsed.annotations,
+                sources: meta.sources,
+              }
+            : msg,
+        );
+        // Anotações desenhadas pelo modelo são aplicadas sobre a imagem analisada
+        if (parsed.annotations && parsed.annotations.length > 0) {
+          for (let i = withModel.length - 1; i >= 0; i--) {
+            if (withModel[i].role === 'user' && withModel[i].image) {
+              withModel[i] = { ...withModel[i], annotations: parsed.annotations };
+              break;
+            }
+          }
+        }
+        return withModel;
+      });
       setIsLoading(false);
       port.disconnect();
     });
@@ -254,6 +290,14 @@ const App: React.FC = () => {
               Geo Explorer
             </h1>
             <div className="flex items-center gap-1">
+              <button
+                onClick={handleToggleWebSearch}
+                className={`p-2 rounded-full hover:bg-gray-700 transition-colors ${settings?.webSearch !== false ? 'text-cyan-300' : 'text-gray-500'}`}
+                aria-label="Alternar pesquisa web para acurácia"
+                title={settings?.webSearch !== false ? 'Pesquisa web: ligada (verificação de fontes)' : 'Pesquisa web: desligada'}
+              >
+                <SearchIcon className="w-5 h-5" />
+              </button>
               <button
                 onClick={() => setShowMap((v) => !v)}
                 className={`p-2 rounded-full hover:bg-gray-700 transition-colors ${showMap ? 'text-indigo-300' : 'text-gray-400'}`}

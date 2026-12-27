@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Geo Explorer — Opencode Go",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Geolocalização forense por imagem e texto com qualquer modelo do Opencode Go e mapa interativo.",
   "browser_specific_settings": {
     "gecko": {

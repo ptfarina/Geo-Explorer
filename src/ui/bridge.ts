@@ -1,6 +1,7 @@
 import type { CatalogModel } from '../api/models';
 import type { Settings } from '../api/types';
 import type { MapContext } from '../shared/mapContext';
+import type { WebSource } from '../shared/webSearch';
 
 export interface MapCapture {
   dataUrl: string;
@@ -72,7 +73,8 @@ export interface ChatPort {
   }): void;
   onDelta: (cb: (delta: string) => void) => void;
   onStatus: (cb: (status: string) => void) => void;
-  onDone: (cb: (meta: { model: string; protocol: string }) => void) => void;
+  onClear: (cb: () => void) => void;
+  onDone: (cb: (meta: { model: string; protocol: string; sources?: WebSource[] }) => void) => void;
   onError: (cb: (error: BridgeError) => void) => void;
   disconnect: () => void;
 }
@@ -82,7 +84,8 @@ export function connectChat(): ChatPort {
   const handlers = {
     delta: (_: string) => {},
     status: (_: string) => {},
-    done: (_: { model: string; protocol: string }) => {},
+    clear: () => {},
+    done: (_: { model: string; protocol: string; sources?: WebSource[] }) => {},
     error: (_: BridgeError) => {},
   };
 
@@ -94,8 +97,11 @@ export function connectChat(): ChatPort {
       case 'STATUS':
         handlers.status(msg.status);
         break;
+      case 'CLEAR':
+        handlers.clear();
+        break;
       case 'DONE':
-        handlers.done({ model: msg.model, protocol: msg.protocol });
+        handlers.done({ model: msg.model, protocol: msg.protocol, sources: msg.sources });
         break;
       case 'ERROR':
         handlers.error(new BridgeError(msg.error ?? {}));
@@ -107,6 +113,7 @@ export function connectChat(): ChatPort {
     send: (payload) => port.postMessage({ type: 'CHAT', ...payload }),
     onDelta: (cb) => { handlers.delta = cb; },
     onStatus: (cb) => { handlers.status = cb; },
+    onClear: (cb) => { handlers.clear = cb; },
     onDone: (cb) => { handlers.done = cb; },
     onError: (cb) => { handlers.error = cb; },
     disconnect: () => port.disconnect(),

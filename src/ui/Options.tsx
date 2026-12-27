@@ -9,6 +9,7 @@ const Options: React.FC = () => {
     baseUrl: DEFAULT_BASE_URL,
     model: 'hy4-flash',
     maxTokens: 8192,
+    webSearch: true,
     sessionId: '',
   });
   const [models, setModels] = useState<CatalogModel[]>([]);
@@ -48,6 +49,7 @@ const Options: React.FC = () => {
         baseUrl: settings.baseUrl.trim() || DEFAULT_BASE_URL,
         model: settings.model,
         maxTokens: Number(settings.maxTokens) || 8192,
+        webSearch: settings.webSearch !== false,
       });
       const res = await bridge.getModels(true);
       setModels(res.models);
@@ -177,6 +179,21 @@ const Options: React.FC = () => {
               />
             </div>
           </div>
+
+          <label className="flex items-start gap-2 text-sm text-gray-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.webSearch !== false}
+              onChange={(e) => setSettings({ ...settings, webSearch: e.target.checked })}
+              className="mt-1 accent-cyan-500"
+            />
+            <span>
+              Pesquisa web para acurácia
+              <span className="block text-xs text-gray-400 mt-0.5">
+                Permite que o modelo consulte Wikipedia, OpenStreetMap e DuckDuckGo antes de responder, cite fontes e corrija hipóteses inconsistentes.
+              </span>
+            </span>
+          </label>
 
           <div className="flex flex-wrap gap-2 pt-1">
             <button

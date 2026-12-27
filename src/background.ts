@@ -2,6 +2,8 @@ import { DEFAULT_BASE_URL, fetchModelCatalog, normalizeBaseUrl, resolveProtocol,
 import { sendChat } from './api/opencode';
 import { ApiError, type ChatTurn, type GoModel, type Settings } from './api/types';
 import { isGoogleMapsUrl, parseMapUrl, type MapContext } from './shared/mapContext';
+import { extractWebSearches, stripWebSearches } from './shared/directives';
+import { researchWeb, type WebSource } from './shared/webSearch';
 
 declare const browser: any;
 
@@ -24,6 +26,7 @@ async function getSettings(): Promise<Settings> {
     baseUrl: normalizeBaseUrl(value.baseUrl || DEFAULT_BASE_URL),
     model: value.model || 'hy4-flash',
     maxTokens: Number(value.maxTokens) || 8192,
+    webSearch: value.webSearch !== false,
     sessionId: value.sessionId || makeSessionId(),
   };
 }
@@ -35,6 +38,7 @@ async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
     ...patch,
     baseUrl: normalizeBaseUrl(patch.baseUrl ?? current.baseUrl),
     maxTokens: Math.max(256, Number(patch.maxTokens ?? current.maxTokens) || 8192),
+    webSearch: patch.webSearch ?? current.webSearch,
     sessionId: patch.sessionId || current.sessionId,
   };
   await browser.storage.local.set({ [STORAGE_KEY]: next });
@@ -287,20 +291,63 @@ browser.runtime.onConnect.addListener((port: any) => {
     try {
       const settings = await getSettings();
       const model = await resolveModel(settings, msg.modelId);
-      await sendChat({
-        apiKey: settings.apiKey,
-        baseUrl: settings.baseUrl,
-        model,
-        protocol: model.protocol,
-        protocolBaseUrl: model.protocolBaseUrl,
-        sessionId: settings.sessionId,
-        system: String(msg.system ?? ''),
-        messages: (msg.messages ?? []) as ChatTurn[],
-        maxTokens: settings.maxTokens,
-        onDelta: (delta) => port.postMessage({ type: 'DELTA', delta }),
-        onStatus: (status) => port.postMessage({ type: 'STATUS', status }),
-      });
-      port.postMessage({ type: 'DONE', model: model.id, protocol: model.protocol });
+      let messages = (msg.messages ?? []) as ChatTurn[];
+      const sources: WebSource[] = [];
+      // 1 rodada quando pesquisa web está desligada; até 3 (2 pesquisas + final) quando ligada.
+      const maxRounds = settings.webSearch === false ? 1 : 3;
+
+      for (let round = 0; round < maxRounds; round++) {
+        if (round > 0) port.postMessage({ type: 'CLEAR' });
+        const canResearch = settings.webSearch !== false && round < maxRounds - 1;
+        let full = '';
+
+        await sendChat({
+          apiKey: settings.apiKey,
+          baseUrl: settings.baseUrl,
+          model,
+          protocol: model.protocol,
+          protocolBaseUrl: model.protocolBaseUrl,
+          sessionId: settings.sessionId,
+          system: String(msg.system ?? ''),
+          messages,
+          maxTokens: settings.maxTokens,
+          onDelta: (delta) => {
+            full += delta;
+            if (!canResearch) port.postMessage({ type: 'DELTA', delta });
+          },
+          onStatus: (status) => port.postMessage({ type: 'STATUS', status }),
+        });
+
+        const searches = canResearch ? extractWebSearches(full) : [];
+        if (searches.length === 0) {
+          port.postMessage({
+            type: 'DONE',
+            model: model.id,
+            protocol: model.protocol,
+            sources,
+          });
+          return;
+        }
+
+        port.postMessage({
+          type: 'STATUS',
+          status: `Pesquisando na web: ${searches[0]}...`,
+        });
+        const research = await researchWeb(searches);
+        sources.push(...research.sources);
+        messages = [
+          ...messages,
+          { role: 'assistant', text: stripWebSearches(full) },
+          {
+            role: 'user',
+            text: `Resultados reais de pesquisa na web (cite como [1], [2], ...):\n${research.formatted}\n\n` +
+              'Regras de acurácia: confirme ou corrija sua hipótese comparando as fontes com as pistas visuais; ' +
+              'se houver contradição ou falta de confirmação, declare a incerteza e use SUGGESTIONS em vez de advinhar. ' +
+              'Agora produza a resposta final com as citações, a diretiva de mapa adequada e ANNOTATIONS quando houver imagem.',
+          },
+        ];
+      }
+      port.postMessage({ type: 'DONE', model: model.id, protocol: model.protocol, sources });
     } catch (error) {
       port.postMessage({ type: 'ERROR', error: serializeError(error) });
     }

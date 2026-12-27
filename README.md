@@ -15,6 +15,8 @@ O projeto original é um app React (export do AI Studio) preso ao `gemini-2.5-fl
 | Sessão gerenciada pelo SDK | `x-opencode-session` estável gerado no background, renovado em "Nova conversa" |
 | Streaming de um único formato | Streaming unificado para 4 protocolos do catálogo Go |
 | Upload de arquivo local | Botão **Enviar imagem** captura a vista atual da aba do Google Maps em tempo real, com coordenadas/zoom/URL e recorte do painel do mapa |
+| Chat sem anotações | Diretiva `ANNOTATIONS:` com círculos, retângulos, linhas e texto (cores nomeadas ou hex, coordenadas normalizadas 0..1), renderizada em SVG sobre a imagem analisada, com legenda e botão para mostrar/ocultar |
+| Respostas sem verificação externa | Pesquisa web acionada pelo próprio modelo (`WEB_SEARCH:`) em Wikipedia (PT/EN), OpenStreetMap Nominatim e DuckDuckGo Lite, com citações `[1]`, `[2]`, lista de fontes clicáveis e regra de contradizer/corrigir hipóteses; toggle 🔍 na barra lateral e opção nas configurações |
 
 ### Protocolos suportados automaticamente
 
@@ -26,6 +28,14 @@ O catálogo `/v1/models` declara o protocolo de cada modelo; o background escolh
 - `generate-content` → `POST {api}/models/{id}:generateContent` (Google, `inlineData` + `systemInstruction`)
 
 Modelos de embedding e `systemone`/decisão são filtrados automaticamente. Modelos sem suporte a imagem continuam funcionando por texto (anexo ignorado com aviso); modelos com visão recebem a imagem convertida para um MIME aceito e limitada a 2048 px.
+
+### Anotações desenhadas pelo modelo
+
+Com a `RULE G` do prompt, o modelo emite `ANNOTATIONS:` com um array JSON de formas sobre a imagem (foto enviada ou captura ao vivo do mapa): `circle`, `rect`, `line` e `text`, com `color` (nomeado ou `#rrggbb`) e `label`. Coordenadas são normalizadas `0..1`, permitindo que o SVG mantenha círculos com proporção correta em qualquer dimensão de imagem. As formas são desenhadas sobre o anexo analisado, com legenda colorida na resposta e botão **Ocultar/Mostrar anotações**.
+
+### Pesquisa web para acurácia
+
+Com a `RULE H`, quando o modelo precisa confirmar um local ou fato, ele emite `WEB_SEARCH:` com 1 a 3 consultas específicas. O background executa as pesquisas em paralelo (Wikipedia PT/EN, Nominatim, DuckDuckGo Lite), deduplica os resultados e devolve as fontes ao modelo em uma segunda rodada, antes da resposta final. O modelo deve citar `[1]`, `[2]`, confrontar as fontes com as pistas visuais e declarar incerteza ou usar `SUGGESTIONS` se a confirmação falhar. Máximo de 2 rodadas de pesquisa por mensagem; pode ser desligado pelo botão 🔍 ou nas configurações.
 
 ### Captura do Google Maps em tempo real
 
@@ -77,7 +87,7 @@ cd /home/pedro/geo-explorer-firefox
 
 O script pede `AMO JWT issuer` e `AMO JWT secret` com eco desligado (`read -s`), mantém as chaves apenas na memória do processo, assina o pacote em canal `unlisted` (`web-ext sign`), copia o XPI assinado para `<perfil-padrão>/extensions/geo-explorer@ptfarina.local.xpi`, ajusta `extensions.autoDisableScopes=0` no `user.js` do perfil (necessário para um XPI assinado instalado por sideload não nascer desabilitado) e limpa as variáveis ao sair. As chaves não são gravadas em disco, não entram no histórico do shell nem no repositório.
 
-Depois de reiniciar o Firefox, valide com:
+Para atualizar uma versão assinada já instalada, rode o mesmo script novamente (o manifesto está em `1.1.0`) e reinicie o Firefox: o XPI assinado substitui o anterior em `<perfil>/extensions/`. Depois valide com:
 
 ```bash
 ./scripts/verify-installed.sh
@@ -116,10 +126,11 @@ src/ui/Options.tsx          página de configuração e teste de conexão
 
 ## Verificação realizada
 
-- `npm test`: 15/15 testes (catálogo, adaptação dos 4 protocolos, SSE, erros HTTP, parser de diretivas e parser de URLs do Google Maps).
+- `npm test`: 21/21 testes (catálogo, adaptação dos 4 protocolos, SSE, erros HTTP, parser de diretivas, anotações, pesquisa web e URLs do Google Maps).
 - `npm run lint`: 0 erros no `web-ext lint` (3 avisos de `innerHTML` interno do React e Android min-version).
 - Firefox **162.0.2** headless via WebDriver BiDi: extensão carregada como add-on temporário, `options.html` e `sidebar.html` renderizados sem erros de console, `GET_MODELS` no background retornou **34 modelos de conversa** ao vivo de `opencode.ai/inference/go/v1/models` com protocolo e flag de visão corretos, sessão `ses_...` criada.
 - Captura ao vivo verificada em aba real do Google Maps (`@-23.5505,-46.6333,15z`): content script extraiu `rect` 1366×682, coordenadas e zoom; `CAPTURE_MAP` devolveu PNG 1366×682 (~1,19 MB) e o clique em **Enviar imagem** renderizou a pré-visualização e o indicador **● Google Maps ao vivo**, sem erros de console.
+- Fontes de pesquisa web testadas ao vivo dentro da extensão no Firefox 162: Wikipedia PT, Nominatim e DuckDuckGo Lite retornaram HTTP 200; toggle 🔍 e botão **Enviar imagem** presentes, 0 erros de console.
 - Chamada autenticada a um modelo não foi executada nesta bancada (sem chave `oc_sk_...` disponível); use **Testar conexão** na página de opções com sua chave para validar o envio.
 
 Licença: MIT (mantida do repositório original).

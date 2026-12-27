@@ -32,6 +32,7 @@ export interface Settings {
   baseUrl: string;
   model: string;
   maxTokens: number;
+  webSearch: boolean;
   sessionId: string;
 }
 

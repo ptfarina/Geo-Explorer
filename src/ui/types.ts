@@ -1,5 +1,7 @@
+import type { AnnotationShape } from '../shared/annotations';
 import type { MapConfig } from '../shared/directives';
 import type { MapContext } from '../shared/mapContext';
+import type { WebSource } from '../shared/webSearch';
 
 export interface GroundingChunk {
   uri: string;
@@ -15,6 +17,8 @@ export interface ChatMessage {
   status?: string;
   mapSuggestions?: string[];
   notice?: string;
+  annotations?: AnnotationShape[];
+  sources?: WebSource[];
 }
 
 export interface Attachment {
@@ -25,4 +29,4 @@ export interface Attachment {
   context?: MapContext;
 }
 
-export type { MapConfig, MapContext };
+export type { MapConfig, MapContext, AnnotationShape, WebSource };
