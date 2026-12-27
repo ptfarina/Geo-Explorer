@@ -48,5 +48,13 @@ npx web-ext sign \
 
 SIGNED_XPI="$(ls -t "${SIGNED_DIR}"/*.xpi | head -1)"
 cp "$SIGNED_XPI" "${PROFILE}/extensions/geo-explorer@ptfarina.local.xpi"
+
+# XPI assinado instalado por sideload vem desabilitado por padrão
+# (extensions.autoDisableScopes=9). Libera o escopo app-profile.
+touch "${PROFILE}/user.js"
+if ! grep -q '^user_pref("extensions.autoDisableScopes"' "${PROFILE}/user.js"; then
+  printf 'user_pref("extensions.autoDisableScopes", 0);\n' >> "${PROFILE}/user.js"
+fi
+
 echo "Assinado e instalado em ${PROFILE}/extensions/geo-explorer@ptfarina.local.xpi"
 echo "Reinicie o Firefox e confirme em about:addons."

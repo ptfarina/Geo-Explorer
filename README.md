@@ -75,7 +75,7 @@ cd /home/pedro/geo-explorer-firefox
 ./scripts/sign-and-install.sh
 ```
 
-O script pede `AMO JWT issuer` e `AMO JWT secret` com eco desligado (`read -s`), mantém as chaves apenas na memória do processo, assina o pacote em canal `unlisted` (`web-ext sign`), copia o XPI assinado para `<perfil-padrão>/extensions/geo-explorer@ptfarina.local.xpi` e limpa as variáveis ao sair. As chaves não são gravadas em disco, não entram no histórico do shell nem no repositório.
+O script pede `AMO JWT issuer` e `AMO JWT secret` com eco desligado (`read -s`), mantém as chaves apenas na memória do processo, assina o pacote em canal `unlisted` (`web-ext sign`), copia o XPI assinado para `<perfil-padrão>/extensions/geo-explorer@ptfarina.local.xpi`, ajusta `extensions.autoDisableScopes=0` no `user.js` do perfil (necessário para um XPI assinado instalado por sideload não nascer desabilitado) e limpa as variáveis ao sair. As chaves não são gravadas em disco, não entram no histórico do shell nem no repositório.
 
 Depois de reiniciar o Firefox, valide com:
 
