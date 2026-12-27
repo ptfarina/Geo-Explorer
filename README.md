@@ -87,7 +87,7 @@ cd /home/pedro/geo-explorer-firefox
 
 O script pede `AMO JWT issuer` e `AMO JWT secret` com eco desligado (`read -s`), mantém as chaves apenas na memória do processo, assina o pacote em canal `unlisted` (`web-ext sign`), copia o XPI assinado para `<perfil-padrão>/extensions/geo-explorer@ptfarina.local.xpi`, ajusta `extensions.autoDisableScopes=0` no `user.js` do perfil (necessário para um XPI assinado instalado por sideload não nascer desabilitado) e limpa as variáveis ao sair. As chaves não são gravadas em disco, não entram no histórico do shell nem no repositório.
 
-Para atualizar uma versão assinada já instalada, rode o mesmo script novamente (o manifesto está em `1.1.0`) e reinicie o Firefox: o XPI assinado substitui o anterior em `<perfil>/extensions/`. Depois valide com:
+Para atualizar uma versão assinada já instalada, rode o mesmo script novamente (o manifesto está em `1.1.1`) e reinicie o Firefox: o XPI assinado substitui o anterior em `<perfil>/extensions/`. Depois valide com:
 
 ```bash
 ./scripts/verify-installed.sh

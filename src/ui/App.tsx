@@ -211,6 +211,14 @@ const App: React.FC = () => {
 
     port.onDone((meta) => {
       const parsed = parseDirectives(accumulated);
+      const finalDisplay = parsed.displayText
+        || (parsed.mapConfig?.type === 'search' ? `Local identificado: ${parsed.mapConfig.query}` : '')
+        || (parsed.mapConfig?.type === 'directions' ? `Rota: ${parsed.mapConfig.origin} → ${parsed.mapConfig.destination}` : '')
+        || (parsed.suggestions?.length ? 'Possíveis locais encontrados:' : '')
+        || 'O modelo não retornou texto. Tente novamente ou escolha outro modelo.';
+      if (!parsed.displayText) {
+        console.warn('[Geo Explorer] resposta sem texto; bruto:', accumulated.slice(0, 500));
+      }
       if (parsed.mapConfig) {
         setMapConfig(parsed.mapConfig);
         setShowMap(true);
@@ -223,7 +231,7 @@ const App: React.FC = () => {
           msg.id === modelMessageId
             ? {
                 ...msg,
-                content: parsed.displayText || '(sem resposta)',
+                content: finalDisplay,
                 mapSuggestions: parsed.suggestions,
                 annotations: parsed.annotations,
                 sources: meta.sources,
