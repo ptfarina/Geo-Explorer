@@ -66,9 +66,24 @@ npm run dev
 ```
 Abre `/opt/firefox/firefox` com `dist/` carregado como add-on temporário e recarrega a cada build.
 
-### Opção 3 — instalação permanente
+### Opção 3 — instalação permanente (XPI assinado via AMO, inserção segura)
 
-Exige XPI assinado pela Mozilla: publique como **add-on auto-distribuído** em `addons.mozilla.org` (`web-ext sign` com credenciais de emissor AMO) e instale o XPI assinado; ou use Firefox ESR / Developer Edition / Nightly com `xpinstall.signatures.required=false`, onde `geo-explorer-firefox.xpi` instala em modo permanente pelo `about:addons → Instalar Add-on de Arquivo…`.
+No **seu terminal**, sem colar chaves em nenhuma conversa:
+
+```bash
+cd /home/pedro/geo-explorer-firefox
+./scripts/sign-and-install.sh
+```
+
+O script pede `AMO JWT issuer` e `AMO JWT secret` com eco desligado (`read -s`), mantém as chaves apenas na memória do processo, assina o pacote em canal `unlisted` (`web-ext sign`), copia o XPI assinado para `<perfil-padrão>/extensions/geo-explorer@ptfarina.local.xpi` e limpa as variáveis ao sair. As chaves não são gravadas em disco, não entram no histórico do shell nem no repositório.
+
+Depois de reiniciar o Firefox, valide com:
+
+```bash
+./scripts/verify-installed.sh
+```
+
+Alternativa sem AMO: usar Firefox ESR / Developer Edition / Nightly com `xpinstall.signatures.required=false`, onde `geo-explorer-firefox.xpi` instala permanentemente via `about:addons → Instalar Add-on de Arquivo…`.
 
 ## Configuração
 
